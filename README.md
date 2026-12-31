@@ -4,7 +4,9 @@ Classroom attendance that checks two things before it marks anyone present: the 
 
 SeaTrack began as a Grade 12 STEM capstone at Emiliano Tria Tirona Memorial National Integrated High School (February 2026), using an Arduino Uno and twelve force-sensitive resistors (FSRs). This version is a later rebuild of its software.
 
-**[Open the demo](https://seanyooo.github.io/seatrack-lms/)**: a simulated class running in your browser, with no hardware and made-up students.
+**Try it:** `npm install`, then `npm run simulate`, runs a simulated class in your browser, with no hardware and made-up students.
+
+> The [live site](https://seanyooo.github.io/seatrack-lms/) still shows the original 2026 portal. This version is on the `revival/two-signal-attendance` branch and has not been published there yet.
 
 ![The teacher's view of a simulated class: a map of twelve seats, with a list of the four that need attention](docs/teacher-view.png)
 
