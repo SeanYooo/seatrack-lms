@@ -35,7 +35,6 @@ test("attendance survives a crash, and unseen time is a gap rather than a depart
   for (let i = 0; i < 600; i++) { clock.now += S; before.fromHardware({ type: "reading", seat: 1, value: 600 }); before.tick(); }
 
   const lastSeen = clock.now;
-  before.close();
   clock.now += 20 * M; // power cut
   const after = classroom(file, clock);
   assert.equal(record(after).arrivedAt, arrived);
@@ -67,11 +66,11 @@ test("a sensor that goes quiet is reported, not treated as an empty seat", () =>
 
 test("a half-written last line is dropped; damage elsewhere stops the server", () => {
   const file = tempLog(), clock = { now: 0 };
-  begin(file, clock).close();
+  begin(file, clock);
   fs.appendFileSync(file, '{"type":"end","a');
   const again = classroom(file, clock);
   assert.equal(again.state.sessions[0].endedAt, null);
-  again.close();
+
   fs.writeFileSync(file, `oops\n${fs.readFileSync(file, "utf8")}`);
   assert.throws(() => classroom(file, clock), /line 1 is damaged/);
 });
@@ -100,19 +99,8 @@ test("nothing changes when the disk refuses the write", (t) => {
   broken.mock.restore();
   clock.now += S; room.tick();
   assert.equal(room.state.notSaving, false);
-  room.close();
-  classroom(file, clock); // still readable
-});
 
-test("a second SeaTrack cannot touch the first one's log", () => {
-  const file = tempLog(), clock = { now: 0 };
-  const room = begin(file, clock);
-  const before = fs.readFileSync(file, "utf8");
-  assert.throws(() => classroom(file, clock), /already running/);
-  assert.equal(fs.readFileSync(file, "utf8"), before);
-  room.close();
-  fs.writeFileSync(`${file}.lock`, "999999999"); // a crash leaves its lock behind
-  classroom(file, clock);
+  classroom(file, clock); // still readable
 });
 
 test("time asleep is a gap, not attendance", () => {
@@ -183,26 +171,31 @@ test("a connection change that could not be saved is tried again", (t) => {
   broken.mock.restore();
   clock.now += S; room.tick();
   assert.equal(room.state.link, false);
-  room.close();
+
 });
 
-test("many starts at once leave exactly one owner, even after a crash", async () => {
-  const log = new URL("../server/log.js", import.meta.url).href;
-  const script = `import(${JSON.stringify(log)}).then(({ openLog }) => { try { openLog(process.argv[1]); console.log("owner"); setTimeout(() => {}, 1500); } catch { console.log("refused"); } })`;
-  const round = async (stale) => {
-    const file = tempLog();
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    if (stale !== null) fs.writeFileSync(`${file}.lock`, stale);
-    const runs = await Promise.all(Array.from({ length: 4 }, () => new Promise((resolve) => execFile(process.execPath, ["-e", script, file], (_, out) => resolve(out.trim())))));
-    assert.equal(runs.filter((r) => r === "owner").length, 1, `${stale}: ${runs}`);
-  };
-  for (const stale of [null, "999999999", ""]) await Promise.all([round(stale), round(stale), round(stale)]);
-});
-
-test("while one process clears a crashed server's lock, others stay out", () => {
+test("a second SeaTrack stops before it touches the log", async () => {
   const file = tempLog();
-  fs.writeFileSync(`${file}.lock`, "999999999");
-  fs.writeFileSync(`${file}.lock.clearing`, "1");
-  assert.throws(() => classroom(file, { now: 0 }), /already starting/);
-  assert.equal(fs.readFileSync(`${file}.lock`, "utf8"), "999999999");
+  begin(file, { now: 0 });
+  const before = fs.readFileSync(file, "utf8");
+  const taken = http.createServer().listen(0, "127.0.0.1");
+  await once(taken, "listening");
+  try {
+    const env = { ...process.env, PORT: String(taken.address().port), SEATRACK_DATA: file };
+    const message = await new Promise((resolve) => execFile(process.execPath, ["server/index.js"], { env, cwd: path.join(import.meta.dirname, "..") }, (error, _out, err) => resolve(`${error?.code} ${err}`)));
+    assert.match(message, /^1 Port \d+ is already in use/);
+    assert.equal(fs.readFileSync(file, "utf8"), before);
+  } finally {
+    taken.close();
+  }
+});
+
+test("a class that ended by itself is still ended after a restart", () => {
+  const file = tempLog(), clock = { now: 0 };
+  const room = begin(file, clock);
+  for (let i = 0; i < 61 * 60; i++) { clock.now += S; room.fromHardware({ type: "reading", seat: 1, value: 600 }); room.tick(); }
+  const ended = room.state.sessions[0];
+  assert.equal(ended.endedAt, ended.endsAt);
+  clock.now += 600 * M;
+  assert.deepEqual(classroom(file, clock).state.sessions[0], ended);
 });

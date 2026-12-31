@@ -1,11 +1,11 @@
 // Owns the engine during a real class, and saves every event before it counts.
-import { apply, changesAttendance, createState, liveSession, refuse, SEAT_COUNT } from "../core/engine.js";
+import { apply, changesAttendance, createState, isSilent, liveSession, refuse, SEAT_COUNT } from "../core/engine.js";
 import { openLog } from "./log.js";
 
 // What a browser may ask for, and the only fields kept from it.
 // Readings, taps and link changes can only come from the hardware.
 const COMMANDS = new Map(Object.entries({
-  start: ["subject"],
+  start: ["subject", "lengthMs"],
   end: [],
   mark: ["sessionId", "studentId", "status", "reason"],
   unmark: ["sessionId", "studentId"],
@@ -25,10 +25,7 @@ export function createClassroom({ file = null, clock = Date.now, source = "hardw
   state.notSaving = false;
   events.forEach((event, i) => {
     const refusal = apply(state, event);
-    if (refusal) {
-      log.close();
-      throw new Error(`${file}, line ${i + 1}: ${refusal}`);
-    }
+    if (refusal) throw new Error(`${file}, line ${i + 1}: ${refusal}`);
   });
 
   const lastSeen = new Array(SEAT_COUNT + 1).fill(0);
@@ -65,14 +62,17 @@ export function createClassroom({ file = null, clock = Date.now, source = "hardw
   // at the last moment we were watching, not when it woke up.
   function noticeSilence(at) {
     for (let seat = 1; seat <= SEAT_COUNT; seat++) {
-      const { signal, changeAt } = state.seats[seat];
-      const known = signal !== "unknown" || changeAt !== null;
-      if (known && at - lastSeen[seat] > silenceMs) record({ type: "sensor-lost", seat, at: Math.max(lastSeen[seat], state.now) });
+      if (!isSilent(state.seats[seat]) && at - lastSeen[seat] > silenceMs) record({ type: "sensor-lost", seat, at: Math.max(lastSeen[seat], state.now) });
     }
   }
   const nowIs = () => {
     const at = Math.max(clock(), state.now);
     noticeSilence(at);
+    // The class ends by itself. Log a tick at that point, so a restart ends it at the same time.
+    if (liveSession(state)?.endsAt <= at) {
+      save({ type: "tick", at });
+      apply(state, { type: "tick", at });
+    }
     return at;
   };
 
@@ -115,7 +115,5 @@ export function createClassroom({ file = null, clock = Date.now, source = "hardw
       if (state.notSaving || (liveSession(state) && at - lastLogged >= HEARTBEAT_MS)) save({ type: "tick", at });
       apply(state, { type: "tick", at });
     },
-
-    close: () => log?.close(),
   };
 }

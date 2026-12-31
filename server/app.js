@@ -16,7 +16,7 @@ export function isLocalRequest({ host, origin }) {
   return !origin || origin === `http://${host}`;
 }
 
-export function createApp(classroom) {
+export function createApp(classroom, server = http.createServer()) {
   const app = express();
   app.disable("x-powered-by");
   app.use((req, res, next) => isLocalRequest(req.headers) ? next() : res.status(403).send("SeaTrack only answers on this computer."));
@@ -26,7 +26,7 @@ export function createApp(classroom) {
     res.type("html").send(page.replace('data-mode="demo"', 'data-mode="live"'));
   });
 
-  const server = http.createServer(app);
+  server.on("request", app);
   const io = new Server(server, { allowRequest: (req, done) => done(null, isLocalRequest(req.headers)) });
   const { state } = classroom;
   let sentRevision = -1;

@@ -47,8 +47,8 @@ export function seats(app) {
       app.toast(`${s.name} removed. Past records are kept.`, { label: "Undo", run: () => app.send({ type: "student", studentId: s.id, name: s.name, seat: s.seat, card: s.card }, `${s.name} is back.`) });
   };
   return html`
-    <header class="page-head"><div><h1>Seats and cards</h1><p class="lede">Each card belongs to one student, and each student to one seat. This is how a tap becomes a name.</p></div></header>
-    ${locked ? html`<p class="note" data-tone="warn">A class is running, so this list is locked. You can change it when the class ends.</p>` : nothing}
+    <header class="page-head"><div><h1>Seats and cards</h1><p class="lede">Each card belongs to one student, and each student to one seat. Save each row you change.</p></div></header>
+    ${locked ? html`<p class="note" data-tone="warn">A class is running, so this list is locked. You can change it when the class ends. <a href="#/teacher/live">Go to the live class</a></p>` : nothing}
     ${!locked && unknown ? html`<p class="note"><strong>New card tapped: ${unknown.card}.</strong> Type or paste it beside the student it belongs to, then save.</p>` : nothing}
     <fieldset class="roster" ?disabled=${locked}><legend class="sr-only">Students</legend>
       <div class="roster-head" aria-hidden="true"><span>Name</span><span>Seat</span><span>Card number</span><span></span></div>
@@ -80,7 +80,7 @@ export function sensors(app) {
     <div class="live">
       <section class="section"><h2>Live readings</h2>
         <ul class="readings">${Object.entries(state.seats).map(([n, seat]) => html`<li data-over=${seat.value !== null && seat.value >= threshold}>
-          <span>Seat ${n}</span><meter min="0" max="1023" .value=${seat.value ?? 0} aria-label="Seat ${n} reading">${seat.value ?? 0}</meter>
+          <span>Seat ${n}</span><svg class="bar" viewBox="0 0 1023 1" preserveAspectRatio="none" aria-hidden="true"><rect width=${seat.value ?? 0} height="1" /></svg>
           <span class="num">${seat.value ?? "Silent"}</span><span class="muted">${seat.value === null ? "" : seat.value >= threshold ? "Weight" : "Empty"}</span></li>`)}</ul>
         <h2>Messages received</h2>
         <ol class="lines" tabindex="0" aria-label="Messages received, newest first">${lines.slice(0, 30).map((l) => html`<li data-ok=${l.understood}><time>${exactTime(l.at)}</time><code>${l.text}</code>${l.understood ? nothing : html`<span>not understood</span>`}</li>`)}</ol>

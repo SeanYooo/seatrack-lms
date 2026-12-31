@@ -17,15 +17,16 @@ export function icon(name) {
   }
   return html(strings.get(name));
 }
-export const chip = (code) => html`<span class="chip" data-status=${code}>${STATUS[code].label}</span>`;
+export const chip = (code) => html`<span class="chip" data-status=${code}>${STATUS[code]}</span>`;
 
+const CHAIR = html`<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v9h10V3M5 12h14v4H5zM7 16v5M17 16v5" /></svg>`; // the only icon drawn for this project
 const signalWord = (on, unknown) => (unknown ? "unknown" : on ? "on" : "off");
 
 export function seatMap(app, { selected = null, onSelect }) {
   const { state } = app.source;
   const session = app.live();
   return html`
-    <div class="room">
+    <div class="room" ?data-offline=${!state.link}>
       <div class="board">Board</div>
       <ul class="seats">
         ${Array.from({ length: SEAT_COUNT }, (_, i) => i + 1).map((n) => {
@@ -35,7 +36,7 @@ export function seatMap(app, { selected = null, onSelect }) {
           const mark = record && currentMark(record);
           const seat = state.seats[n];
           const card = record ? cardCounts(record) : false;
-          const label = mark ? STATUS[mark.status].label : SEAT[code].label;
+          const label = mark ? STATUS[mark.status] : SEAT[code];
           return html`<li>
             <button class="seat" data-state=${mark ? mark.status : code} aria-pressed=${selected === n} @click=${() => onSelect(n)}>
               <span class="seat-no">Seat ${n}</span>
@@ -43,8 +44,8 @@ export function seatMap(app, { selected = null, onSelect }) {
               <span class="seat-foot">
                 <span class="seat-label">${label}</span>
                 <span class="signals">
-                  <span class="signal" data-on=${signalWord(card)}><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="14" x="2" y="5" rx="2" /><path d="M2 10h20" /></svg><span class="sr-only">Card ${card ? "tapped" : "not tapped"}.</span></span>
-                  <span class="signal" data-on=${signalWord(seat.signal === "occupied", seat.signal === "unknown")}><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v9h10V3M5 12h14v4H5zM7 16v5M17 16v5" /></svg><span class="sr-only">${seat.signal === "unknown" ? "Seat sensor silent" : seat.signal === "occupied" ? "Weight on the seat" : "No weight on the seat"}.</span></span>
+                  <span class="signal" data-on=${signalWord(card)}>${icon("credit-card")}<span class="sr-only">Card ${card ? "tapped" : "not tapped"}.</span></span>
+                  <span class="signal" data-on=${signalWord(seat.signal === "occupied", seat.signal === "unknown")}>${CHAIR}<span class="sr-only">${seat.signal === "unknown" ? "Seat sensor silent" : seat.signal === "occupied" ? "Weight on the seat" : "No weight on the seat"}.</span></span>
                 </span>
               </span>
             </button>
@@ -52,12 +53,14 @@ export function seatMap(app, { selected = null, onSelect }) {
         })}
       </ul>
       <p class="legend">
-        <span><span class="signal" data-on="on"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="14" x="2" y="5" rx="2" /><path d="M2 10h20" /></svg></span> card tapped</span>
-        <span><span class="signal" data-on="on"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v9h10V3M5 12h14v4H5zM7 16v5M17 16v5" /></svg></span> weight on seat</span>
+        <span><span class="signal" data-on="on">${icon("credit-card")}</span> card tapped</span>
+        <span><span class="signal" data-on="on">${CHAIR}</span> weight on seat</span>
         <span>Both together mean present.</span>
       </p>
     </div>`;
 }
+
+export const settleHint = html`<p class="muted">A seat takes a few seconds to settle, so shifting around doesn't count as leaving.</p>`;
 
 const REASONS = ["Forgot card", "Card not working", "Sensor problem", "Seen in class", "Not in class", "School event"];
 
@@ -79,7 +82,7 @@ function panel(app, session, record, { onClose, extra = nothing }) {
     event.preventDefault();
     const form = event.target;
     const data = new FormData(form);
-    const ok = await app.send({ type: "mark", ...target, status: data.get("status"), reason: data.get("reason") }, `${record.name} is now marked ${STATUS[data.get("status")]?.label.toLowerCase()}.`);
+    const ok = await app.send({ type: "mark", ...target, status: data.get("status"), reason: data.get("reason") }, `${record.name} is now marked ${STATUS[data.get("status")].toLowerCase()}.`);
     if (ok) form.reset();
   };
 
@@ -95,16 +98,16 @@ function panel(app, session, record, { onClose, extra = nothing }) {
       <dl class="facts">
         <div><dt>Card</dt><dd>${facts.card}</dd></div>
         <div><dt>Seat</dt><dd>${facts.seat}</dd></div>
-        <div><dt>Counted from</dt><dd>${record.arrivedAt === null ? "Not yet: needs both signals" : exactTime(record.arrivedAt)}</dd></div>
+        <div><dt>Counted from</dt><dd>${record.arrivedAt === null ? mark ? "Set by the teacher" : session.endedAt === null ? "Not yet: needs both signals" : "Never had both signals" : exactTime(record.arrivedAt)}</dd></div>
         <div><dt>Time in seat</dt><dd>${duration(facts.inSeat)}</dd></div>
       </dl>
       ${facts.gap ? html`<p class="muted">${facts.gap} That time is not counted, and is not held against the student.</p>` : nothing}
-      ${mark ? html`<div class="note"><p>You marked this <strong>${STATUS[mark.status].label.toLowerCase()}</strong> at ${time(mark.at)}: ${mark.reason}. The sensors said <strong>${STATUS[auto].label.toLowerCase()}</strong>.</p>
+      ${mark ? html`<div class="note"><p>You marked this <strong>${STATUS[mark.status].toLowerCase()}</strong> at ${time(mark.at)}: ${mark.reason}. The sensors said <strong>${STATUS[auto].toLowerCase()}</strong>.</p>
         <button class="btn small" @click=${() => app.send({ type: "unmark", ...target }, "Change undone.")}>Undo change</button></div>` : nothing}
       ${extra}
       <form class="decide" @submit=${submit}>
         <fieldset><legend>${mark ? "Change your decision" : "Correct this record"}</legend>
-          <div class="choices">${STATUSES.map((s) => html`<label><input type="radio" name="status" value=${s} required /><span>${STATUS[s].label}</span></label>`)}</div>
+          <div class="choices">${STATUSES.map((s) => html`<label><input type="radio" name="status" value=${s} required /><span>${STATUS[s]}</span></label>`)}</div>
         </fieldset>
         <label class="field"><span>Reason</span><input name="reason" list="reasons" maxlength="200" required autocomplete="off" /></label>
         <datalist id="reasons">${REASONS.map((r) => html`<option value=${r}></option>`)}</datalist>

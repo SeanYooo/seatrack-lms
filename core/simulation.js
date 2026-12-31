@@ -32,7 +32,7 @@ export const TODAY = [
   { t: 11 * M, seat: 8, sensor: true },
   ...arrive(17 * M, 11), //             Therese is late
   stand(25 * M, 9), //                  Lia leaves early
-  { t: 60 * M, end: true },
+  // The engine ends the class after an hour.
 ].sort((a, b) => a.t - b.t);
 
 export class Simulation {
@@ -62,7 +62,6 @@ export class Simulation {
   play(step, at) {
     this.now = at;
     if (step.start) this.emit({ type: "start", subject: this.subject, at });
-    if (step.end) this.emit({ type: "end", at });
     if (step.card) this.tap(step.card);
     if ("weight" in step) this.setWeight(step.seat, step.weight);
     if ("sensor" in step) this.setSensor(step.seat, step.sensor);
@@ -101,7 +100,7 @@ export class Simulation {
 /** Earlier sample classes, produced by running the real engine rather than typed in. */
 export function playSampleHistory(emit, days, subjectOn) {
   days.forEach((startAt, day) => {
-    const script = [{ t: 0, start: true }, { t: 60 * M, end: true }];
+    const script = [{ t: 0, start: true }];
     for (let seat = 1; seat <= SEAT_COUNT; seat++) {
       const roll = (seat * 7 + day * 5) % 23;
       if (roll === 3) continue; //                                 absent

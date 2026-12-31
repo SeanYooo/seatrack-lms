@@ -2,8 +2,7 @@
 const RETRY_MS = 5000;
 
 export async function connectSerial({ path, baudRate = 9600, onLine, onLink, log = console.log }) {
-  const { SerialPort } = await import("serialport");
-  const { ReadlineParser } = await import("@serialport/parser-readline");
+  const { ReadlineParser, SerialPort } = await import("serialport");
   let lastProblem = null;
 
   const retry = (problem) => {

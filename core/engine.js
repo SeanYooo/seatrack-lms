@@ -20,12 +20,12 @@ export const DEFAULT_SETTINGS = {
   threshold: 50, //            reading (0-1023) that counts as weight
   settleMs: 2 * SECOND, //     weight must hold this long to count as seated
   leaveMs: 5 * SECOND, //      and be gone this long to count as up
-  tapWindowMs: 60 * SECOND, // time to sit down after tapping
   awayMs: 5 * MINUTE, //       time out of the seat before it counts as leaving
   lateAfterMs: 15 * MINUTE,
   earlyMs: 15 * MINUTE, //     how long a card tapped before class stays valid
 };
 
+export const CLASS_LENGTH_MS = 60 * MINUTE; // the original timetable used one-hour classes
 // A sensor silent for longer than this during class cannot prove an absence.
 const GAP_NEEDS_REVIEW_MS = MINUTE;
 const MAX_NOTICES = 60;
@@ -60,6 +60,9 @@ export const liveSession = (state) => {
 export const studentInSeat = (state, seat) => Object.values(state.students).find((s) => s.seat === Number(seat)) ?? null;
 export const studentByCard = (state, card) => Object.values(state.students).find((s) => s.card && s.card === card) ?? null;
 export const releaseLevel = (settings) => Math.floor(settings.threshold * 0.7);
+
+/** No reading has arrived, or the sensor stopped sending. */
+export const isSilent = (seat) => seat.signal === "unknown" && seat.changeAt === null;
 
 const recordForSeat = (session, seat) => Object.values(session.records).find((r) => r.seat === Number(seat)) ?? null;
 
@@ -103,9 +106,8 @@ export function seatState(state, n) {
   if (!record) return seated ? "no-card" : "empty";
   if (record.claim === "verified") return automaticStatus(session, record);
   if (record.claim === "away") return "away";
-  if (record.tapPending && !seated) return "no-weight";
   if (seated) return "no-card";
-  return record.firstTapAt !== null && record.arrivedAt === null ? "card-only" : "empty";
+  return record.tapPending ? "card-only" : "empty";
 }
 
 /** Is the student's card counted right now? */
@@ -126,11 +128,12 @@ export function attention(state, session = liveSession(state)) {
     }
     const seat = seatState(state, record.seat);
     if (seat === "no-card") items.push({ ...base, kind: "no-card", rank: 1, at: state.seats[record.seat].since });
-    else if (seat === "no-weight") items.push({ ...base, kind: "no-weight", rank: 2, at: record.lastTapAt });
-    else if (seat === "card-only")
-      items.push({ ...base, kind: "card-only", rank: 1, at: record.lastTapAt });
+    else if (seat === "card-only") items.push({ ...base, kind: "card-only", rank: 1, at: record.lastTapAt });
+    else if (seat === "no-signal") {
+      // With the whole Arduino unplugged there is one cable to check, not one per seat.
+      if (state.link) items.push({ ...base, kind: "no-signal", rank: 3, at: state.seats[record.seat].since });
+    }
     else if (record.claim === "unsure") items.push({ ...base, kind: "unsure", rank: 1, at: state.seats[record.seat].since });
-    else if (seat === "no-signal") items.push({ ...base, kind: "no-signal", rank: 3, at: state.seats[record.seat].since });
     else if (seat === "away") items.push({ ...base, kind: "away", rank: 4, at: record.awaySince });
   }
   if (live) {
@@ -178,7 +181,9 @@ export function refuse(state, event) {
     case "start":
       if (live) return `${live.subject} is still running. End it first.`;
       if (!Object.values(state.students).some((s) => s.seat)) return "Give at least one student a seat first.";
-      return isText(event.subject, 60) ? null : "Choose a subject first.";
+      if (!isText(event.subject, 60)) return "Enter a subject first.";
+      return event.lengthMs === undefined || (Number.isInteger(event.lengthMs) && event.lengthMs >= 5 * MINUTE && event.lengthMs <= 300 * MINUTE)
+        ? null : "A class must last between 5 minutes and 5 hours.";
     case "end":
       return live ? null : "No class is running.";
     case "mark":
@@ -221,14 +226,17 @@ export function refuse(state, event) {
 
 // ---- Applying events -----------------------------------------------------
 
-/** Updates `state` in place. Refused events change nothing. Returns the refusal, or null. */
+/**
+ * Updates `state` in place. Returns the refusal, or null. Time moves first, because what is
+ * allowed can depend on it: the class may have just ended. A refused event does nothing else.
+ */
 export function apply(state, event) {
-  const refusal = refuse(state, event);
-  if (refusal) return refusal;
-  const at = Math.max(state.now, Number.isFinite(event.at) ? event.at : state.now); // clocks never run backwards
-  if (changesAttendance(state, event)) state.revision++;
+  const at = Math.max(state.now, Number.isFinite(event?.at) ? event.at : state.now); // clocks never run backwards
   runDeadlines(state, at);
   state.now = at;
+  const refusal = refuse(state, event);
+  if (refusal) return refusal;
+  if (changesAttendance(state, event)) state.revision++;
   handlers[event.type]?.(state, event, at);
   return null;
 }
@@ -241,7 +249,7 @@ export function changesAttendance(state, event) {
   if (event.type === "tick") return false;
   if (event.type !== "reading") return true;
   const seat = state.seats[event.seat];
-  return !seat || seat.changeAt === null && seat.signal === "unknown" || pressedAfter(state, seat, event.value) !== seat.pressed;
+  return !seat || isSilent(seat) || pressedAfter(state, seat, event.value) !== seat.pressed;
 }
 
 // Two levels instead of one, so a reading hovering at the threshold cannot flicker.
@@ -261,7 +269,7 @@ const handlers = {
   },
 
   "sensor-lost"(state, { seat }, at) {
-    if (state.seats[seat].signal === "unknown" && state.seats[seat].changeAt === null) return;
+    if (isSilent(state.seats[seat])) return;
     loseSensor(state, seat, at);
     notice(state, at, "trouble", `The sensor under seat ${seat} stopped reporting.`);
   },
@@ -269,7 +277,7 @@ const handlers = {
   reading(state, { seat: n, value }, at) {
     const seat = state.seats[n];
     const pressed = pressedAfter(state, seat, value);
-    const firstReading = seat.signal === "unknown" && seat.changeAt === null;
+    const firstReading = isSilent(seat);
     seat.value = value;
     if (!firstReading && pressed === seat.pressed) return;
     seat.pressed = pressed;
@@ -304,11 +312,12 @@ const handlers = {
     notice(state, at, "tap", `${student.name} tapped. Waiting for weight in seat ${record.seat}.`);
   },
 
-  start(state, { subject }, at) {
+  start(state, { subject, lengthMs = CLASS_LENGTH_MS }, at) {
     const session = {
       id: `class-${at}-${state.sessions.length + 1}`,
       subject: subject.trim(),
       startedAt: at,
+      endsAt: at + lengthMs, // ends by itself, or everyone would "leave early" when the bell rings
       endedAt: null,
       lateAfterMs: state.settings.lateAfterMs,
       source: state.source,
@@ -325,7 +334,6 @@ const handlers = {
         arrivedAt: null, firstTapAt: null, lastTapAt: null,
         firstSeatAt: seat.signal === "occupied" ? at : null,
         awaySince: null,
-        awayUnseenMs: 0, // sensor silence while away, which never counts against the student
         intervals: [],
         gapMs: 0, gapSince: seat.signal === "unknown" ? at : null,
         marks: [], report: null,
@@ -335,9 +343,12 @@ const handlers = {
     notice(state, at, "class", `${session.subject} started.`);
     for (const [id, tappedAt] of Object.entries(state.earlyTaps)) {
       const record = session.records[id];
-      if (!record || at - tappedAt > state.settings.earlyMs) continue;
-      record.firstTapAt = tappedAt;
-      record.lastTapAt = at; // still on the way to the seat: the time to sit down starts now
+      if (!record) continue;
+      const seat = state.seats[record.seat];
+      // Someone who tapped, sat down and stayed is still here, however early they came.
+      const neededBy = seat.signal === "occupied" ? seat.since : at;
+      if (neededBy - tappedAt > state.settings.earlyMs) continue;
+      record.firstTapAt = record.lastTapAt = tappedAt;
       if (hasWeight(state, record.seat)) verify(state, session, record, at);
       else record.tapPending = true;
     }
@@ -345,14 +356,7 @@ const handlers = {
   },
 
   end(state, _event, at) {
-    const session = liveSession(state);
-    for (const record of Object.values(session.records)) {
-      closeInterval(record, at);
-      record.gapMs = gapMs(record, at);
-      record.gapSince = null;
-    }
-    session.endedAt = at;
-    notice(state, at, "class", `${session.subject} ended.`);
+    endClass(state, liveSession(state), at);
   },
 
   mark(state, { sessionId, studentId, status, reason }, at) {
@@ -417,15 +421,27 @@ function closeInterval(record, at) {
   if (open && open.to === null) open.to = Math.max(open.from, at);
 }
 
-// Losing a sensor says nothing about the student, so their claim is left alone.
+function endClass(state, session, at) {
+  for (const record of Object.values(session.records)) {
+    closeInterval(record, at);
+    record.gapMs = gapMs(record, at);
+    record.gapSince = null;
+  }
+  session.endedAt = at;
+  notice(state, at, "class", `${session.subject} ended.`);
+}
+
+// Losing a sensor says nothing about a seated student, so their claim is left alone.
+// If they were out of the seat, nobody can tell whether they came back in time.
 function loseSensor(state, n, at) {
   const seat = state.seats[n];
-  if (seat.signal === "unknown" && seat.changeAt === null) return;
+  if (isSilent(seat)) return;
   Object.assign(seat, { value: null, pressed: false, signal: "unknown", since: at, changeAt: null });
   const session = liveSession(state);
   const record = session && recordForSeat(session, n);
   if (!record) return;
   closeInterval(record, at);
+  if (record.claim === "away") record.claim = "unsure";
   record.gapSince ??= at;
 }
 
@@ -440,7 +456,7 @@ function settleSeat(state, n, at) {
   const record = session && recordForSeat(session, n);
   if (!record) {
     const owner = studentInSeat(state, n);
-    if (owner && !seat.pressed) delete state.earlyTaps[owner.id]; // got up again before class
+    if (owner && !seat.pressed && state.earlyTaps[owner.id] < since) delete state.earlyTaps[owner.id]; // tapped, then got up
     return;
   }
   const from = Math.max(since, session.startedAt);
@@ -449,13 +465,12 @@ function settleSeat(state, n, at) {
     record.gapMs += Math.max(0, from - record.gapSince);
     record.gapSince = null;
   }
+  if (!seat.pressed && record.lastTapAt < since) record.tapPending = false; // tapped, then got up
   if (seat.pressed) {
     record.firstSeatAt ??= from;
     if (record.tapPending) verify(state, session, record, Math.max(from, record.lastTapAt));
-    else if (record.claim === "away") {
-      if (outOfSight(state, record, from)) record.claim = "unsure";
-      else verify(state, session, record, from);
-    }
+    else if (record.claim === "away") verify(state, session, record, from);
+    else if (record.claim === "left") record.claim = "unsure"; // back without a new tap: it may be someone else
     else if (record.claim === "verified") record.intervals.push({ from, to: null }); // sensor came back
   } else if (record.claim === "verified") {
     closeInterval(record, from);
@@ -465,17 +480,9 @@ function settleSeat(state, n, at) {
     }
     record.claim = "away";
     record.awaySince = from; // the allowance starts when the empty seat was actually seen
-    record.awayUnseenMs = 0;
     notice(state, at, "away", `${record.name} got up from seat ${n}.`);
-  } else if (record.claim === "away" && lostAt !== null) {
-    if (outOfSight(state, record, from)) record.claim = "unsure";
-    else record.awayUnseenMs += Math.max(0, from - lostAt);
   }
 }
-
-// The time allowed out of the seat ran out while the sensor was silent. They may have been back.
-const awayLimit = (state, record) => record.awaySince + record.awayUnseenMs + state.settings.awayMs;
-const outOfSight = (state, record, now) => now > awayLimit(state, record);
 
 /** Finds whichever deadline comes first, so several can expire in the right order. */
 function nextDeadline(state) {
@@ -492,26 +499,17 @@ function nextDeadline(state) {
 
   const session = liveSession(state);
   if (!session) return next;
+  consider(session.endsAt, () => endClass(state, session, session.endsAt));
   for (const record of Object.values(session.records)) {
+    if (record.claim !== "away") continue;
     const seat = state.seats[record.seat];
+    const limit = record.awaySince + settings.awayMs;
     // Someone who sat down in time should not lose out while the seat settles.
-    const sittingDown = (limit) => seat.pressed && seat.changeAt !== null && seat.changeAt <= limit;
-    if (record.tapPending) {
-      const limit = record.lastTapAt + settings.tapWindowMs;
-      if (!sittingDown(limit)) consider(limit, () => {
-        record.tapPending = false;
-        notice(state, limit, "trouble", seat.signal === "unknown"
-          ? `${record.name} tapped, but the sensor under seat ${record.seat} is silent.`
-          : `${record.name} tapped, but nobody sat in seat ${record.seat}.`);
-      });
-    }
-    if (record.claim === "away" && seat.signal === "empty") {
-      const limit = awayLimit(state, record);
-      if (!sittingDown(limit)) consider(limit, () => {
-        record.claim = "left";
-        notice(state, limit, "away", `${record.name} left and has not come back.`);
-      });
-    }
+    const sittingDown = seat.pressed && seat.changeAt !== null && seat.changeAt <= limit;
+    if (!sittingDown) consider(limit, () => {
+      record.claim = "left";
+      notice(state, limit, "away", `${record.name} left and has not come back.`);
+    });
   }
   return next;
 }

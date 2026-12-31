@@ -17,28 +17,24 @@ export function duration(ms) {
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export const STATUS = {
-  present: { label: "Present", icon: "check" },
-  late: { label: "Late", icon: "clock" },
-  left: { label: "Left early", icon: "footprints" },
-  excused: { label: "Excused", icon: "flag" },
-  absent: { label: "Absent", icon: "x" },
-  review: { label: "Needs a decision", icon: "circle-help" },
-  waiting: { label: "Not checked in", icon: "user" },
+  present: "Present",
+  late: "Late",
+  left: "Left early",
+  excused: "Excused",
+  absent: "Absent",
+  review: "Needs a decision",
+  waiting: "Not checked in",
 };
 
 export const SEAT = {
-  present: { label: "Present", icon: "check" },
-  late: { label: "Late", icon: "clock" },
-  left: { label: "Left early", icon: "footprints" },
-  review: { label: "Check", icon: "circle-help" },
-  waiting: { label: "Empty", icon: "armchair" },
-  "no-card": { label: "No card", icon: "credit-card" },
-  "no-weight": { label: "Card tapped", icon: "armchair" },
-  "card-only": { label: "Card only", icon: "armchair" },
-  away: { label: "Stepped out", icon: "footprints" },
-  "no-signal": { label: "No signal", icon: "unplug" },
-  seated: { label: "Seated", icon: "user" },
-  empty: { label: "Empty", icon: "armchair" },
+  present: "Present",
+  late: "Late",
+  "no-card": "No card",
+  "card-only": "Card only",
+  away: "Stepped out",
+  "no-signal": "No signal",
+  seated: "Seated",
+  empty: "Empty",
 };
 
 /** What the two signals recorded, as sentences a teacher can check. */

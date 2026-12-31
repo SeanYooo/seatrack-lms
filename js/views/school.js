@@ -57,12 +57,12 @@ export function gradesStudent(app) {
 }
 
 export function announcements(app) {
-  const canPost = app.route.role !== "student";
+  const canPost = app.route.role === "teacher";
   const { school } = app;
   const post = (event) => {
     event.preventDefault();
     const data = new FormData(event.target);
-    const item = { id: Date.now(), title: data.get("title").trim(), body: data.get("body").trim(), tag: data.get("tag"), author: app.route.role === "admin" ? "Admin Office" : "Your teacher", at: app.source.state.now };
+    const item = { id: Date.now(), title: data.get("title").trim(), body: data.get("body").trim(), tag: data.get("tag"), author: "Your teacher", at: app.source.state.now };
     if (!item.title || !item.body) return app.toast("Add a title and a message first.");
     school.announcements.unshift(item);
     app.saveSchool("Announcement posted.", () => { school.announcements = school.announcements.filter((a) => a !== item); });

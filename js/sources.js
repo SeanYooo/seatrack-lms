@@ -42,7 +42,7 @@ export function demoSource() {
       while (source.simulation.now < until) source.simulation.advance(Math.min(until, source.simulation.now + 5000));
       changed();
     },
-    act(fn) { fn(source.simulation); changed(); },
+    act(fn) { fn(source.simulation); source.playing = true; changed(); }, // a paused seat would never settle
     setPlaying(on) { source.playing = on; changed(); },
     setSpeed(speed) { source.speed = speed; changed(); },
   };

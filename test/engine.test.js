@@ -45,7 +45,7 @@ test("neither signal alone is attendance", () => {
   tap(10 * S, BEN); // Ben's card, empty seat
   at(15 * S);
   assert.equal(seatState(state, 1), "no-card");
-  assert.equal(seatState(state, 2), "no-weight");
+  assert.equal(seatState(state, 2), "card-only");
   assert.equal(status("ana"), "waiting");
   at(5 * M);
   assert.deepEqual(attention(state).map((i) => i.kind).sort(), ["card-only", "no-card"]);
@@ -125,7 +125,7 @@ test("a short trip keeps the place; a long one needs a new tap", () => {
   assert.equal(b.status(), "left");
   assert.equal(b.ana().intervals[0].to, 10 * M, "leaving is dated to when the weight dropped");
   b.sit(21 * M); b.at(22 * M);
-  assert.equal(b.status(), "left");
+  assert.equal(b.status(), "review");
   assert.equal(seatState(b.state, 1), "no-card");
   b.tap(23 * M);
   assert.equal(b.status(), "present");
@@ -197,7 +197,7 @@ test("a tap on an empty seat never undoes leaving early", () => {
   sit(0); tap(5 * S); stand(10 * M); at(20 * M);
   tap(30 * M);
   assert.equal(status(), "left");
-  assert.equal(seatState(state, 1), "no-weight");
+  assert.equal(seatState(state, 1), "card-only");
   at(32 * M); send(60 * M, "end");
   assert.equal(status(), "left");
 });
@@ -225,21 +225,70 @@ test("sensor silence never uses up the time allowed out of the seat", () => {
   assert.equal(attention(b.state)[0].kind, "no-card");
 });
 
-test("silence is added to the time allowed out of the seat", () => {
-  const away = () => { const r = room(); r.sit(0); r.tap(5 * S); r.stand(10 * M); r.at(10 * M + 30 * S); r.send(10 * M + 30 * S, "sensor-lost", { seat: 1 }); return r; };
-  const a = away(); // unseen for 4:20, so five minutes away end at 19:20, not 15:00
-  a.stand(14 * M + 50 * S); a.at(19 * M + 19 * S);
-  assert.equal(seatState(a.state, 1), "away");
-  a.at(19 * M + 20 * S);
-  assert.equal(a.status(), "left");
+test("the class ends by itself, so leaving after the bell is not leaving early", () => {
+  const { state, sit, tap, stand, at, send, status } = room();
+  sit(0); tap(5 * S); stand(60 * M + 20 * S); at(90 * M);
+  assert.equal(state.sessions[0].endedAt, 60 * M);
+  assert.equal(status(), "present");
+  assert.match(send(90 * M, "end"), /No class is running/);
 
-  const b = away(); // back within the extended time
-  b.stand(14 * M + 50 * S); b.sit(16 * M); b.at(17 * M);
-  assert.equal(b.status(), "present");
+  const late = room(); // the teacher presses End at the very moment it ends, or long after
+  assert.match(late.send(60 * M, "end"), /No class is running/);
+  assert.equal(late.send(61 * M, "start", { subject: "English", lengthMs: 90 * M }), null);
+  assert.equal(late.state.sessions[1].endsAt, 151 * M);
+  assert.match(room({ start: false }).send(0, "start", { subject: "English", lengthMs: 1 }), /between 5 minutes/);
+  assert.match(room({ start: false }).send(0, "start", { subject: "English", lengthMs: 301 * M }), /between 5 minutes/);
+});
 
-  const c = away(); // still silent when the time ran out, then empty: nobody knows
-  c.stand(16 * M); c.at(30 * M); c.send(60 * M, "end");
-  assert.equal(c.status(), "review");
+test("back in the seat without a new tap is for the teacher to settle", () => {
+  const { state, sit, tap, stand, at, status } = room();
+  sit(0); tap(5 * S); stand(10 * M); sit(16 * M); at(17 * M);
+  assert.equal(seatState(state, 1), "no-card");
+  at(61 * M);
+  assert.equal(status(), "review");
+
+  const packed = room(); // packs up ten seconds before the bell
+  packed.sit(0); packed.tap(5 * S); packed.stand(10 * M); packed.sit(16 * M); packed.stand(60 * M - 10 * S); packed.at(61 * M);
+  assert.equal(packed.status(), "review");
+
+  const justInTime = room(); // sits at 4:59, settles after the five minutes are up
+  justInTime.sit(0); justInTime.tap(5 * S); justInTime.stand(10 * M); justInTime.sit(15 * M - S); justInTime.at(16 * M);
+  assert.equal(justInTime.status(), "present");
+});
+
+test("a tap waits for the student to sit, however long that takes", () => {
+  const { sit, tap, at, status, ana } = room();
+  tap(1 * M); at(9 * M); sit(10 * M); at(11 * M);
+  assert.equal(status(), "present");
+  assert.equal(ana().arrivedAt, 10 * M);
+});
+
+test("a student who came early and stayed does not have to tap again", () => {
+  const early = (steps) => { const r = room({ start: false }); steps(r); r.send(40 * M, "start", { subject: "Math" }); r.at(41 * M); return r.status(); };
+  assert.equal(early((r) => { r.sit(0); r.tap(5 * S); }), "present");
+  assert.equal(early((r) => { r.tap(0); r.sit(30 * S); }), "present");
+  assert.equal(early((r) => { r.sit(0); r.tap(5 * S); r.stand(10 * M); r.sit(12 * M); }), "waiting", "got up in between");
+  assert.equal(early((r) => { r.tap(0); r.sit(30 * M); }), "waiting", "an old tap says nothing about who sat down later");
+  assert.equal(early((r) => { r.sit(30 * M); r.stand(31 * M); r.tap(31 * M + 3 * S); r.sit(31 * M + 10 * S); }), "present", "tapped after getting up");
+  assert.equal(early((r) => { r.sit(0); r.tap(5 * S); r.stand(40 * M - S); }), "waiting", "left just before the start");
+  assert.equal(early((r) => { r.sit(0); r.tap(5 * S); r.stand(40 * M - S); r.sit(40 * M - S / 2); }), "present");
+
+  const shifting = room({ start: false }); // off the seat for a moment, exactly at the start
+  shifting.sit(0); shifting.tap(5 * S); shifting.stand(40 * M - S); shifting.send(40 * M, "start", { subject: "Math" }); shifting.sit(40 * M + S); shifting.at(41 * M);
+  assert.equal(shifting.status(), "present");
+
+  const gone = room({ start: false }); // got up just before the start, and someone sits there much later
+  gone.sit(30 * M); gone.tap(31 * M); gone.stand(40 * M - 3 * S); gone.send(40 * M, "start", { subject: "Math" }); gone.sit(70 * M); gone.at(71 * M);
+  assert.equal(gone.status(), "waiting");
+});
+
+test("every class needs a new tap", () => {
+  const { state, sit, tap, send, at } = room({ start: false });
+  sit(0); tap(5 * S);
+  send(1 * M, "start", { subject: "Math", lengthMs: 5 * M }); at(7 * M);
+  send(7 * M, "start", { subject: "English" }); at(8 * M);
+  assert.equal(statusOf(state.sessions[0], state.sessions[0].records.ana), "present");
+  assert.equal(statusOf(state.sessions[1], state.sessions[1].records.ana), "waiting");
 });
 
 test("a tap while out of the seat counts once the student sits", () => {
@@ -270,8 +319,8 @@ test("the limits are where the settings say", () => {
     const r = room(); r.sit(14 * M); r.tap(arrive);
     assert.equal(r.status(), expected);
   }
-  for (const [start, expected] of [[15 * M, "present"], [15 * M + 1, "waiting"]]) {
-    const r = room({ start: false }); r.sit(-10 * S); r.tap(0); r.send(start, "start", { subject: "Math" });
+  for (const [start, expected] of [[15 * M, "present"], [15 * M + 1, "waiting"]]) { // tapped early, sits after the start
+    const r = room({ start: false }); r.tap(0); r.send(start, "start", { subject: "Math" }); r.sit(20 * M); r.at(21 * M);
     assert.equal(r.status(), expected);
   }
 });

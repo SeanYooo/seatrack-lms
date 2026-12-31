@@ -9,27 +9,28 @@ import * as school from "./views/school.js";
 import * as student from "./views/student.js";
 import * as teacher from "./views/teacher.js";
 
-const shared = {
+// The rest of the original school portal. Kept, but apart from attendance.
+const portal = {
   classes: ["Classes", "book-open", school.classes],
   announcements: ["Announcements", "megaphone", school.announcements],
 };
 const ROLES = {
   teacher: { label: "Teacher", home: "live", pages: {
     live: ["Live class", "layout-grid", teacher.live], records: ["Records", "clipboard-list", teacher.records],
-    classes: shared.classes, grades: ["Grades", "chart-column", school.gradesTeacher], announcements: shared.announcements } },
+    classes: portal.classes, grades: ["Grades", "chart-column", school.gradesTeacher], announcements: portal.announcements } },
   student: { label: "Student", home: "today", pages: {
     today: ["Today", "armchair", student.today], attendance: ["My attendance", "clipboard-list", student.attendance],
-    classes: shared.classes, grades: ["My grades", "chart-column", school.gradesStudent], announcements: shared.announcements } },
+    classes: portal.classes, grades: ["My grades", "chart-column", school.gradesStudent], announcements: portal.announcements } },
   admin: { label: "Admin", home: "health", pages: {
     health: ["System check", "activity", admin.health], seats: ["Seats and cards", "credit-card", admin.seats],
-    sensors: ["Sensors and rules", "settings-2", admin.sensors], announcements: shared.announcements } },
+    sensors: ["Sensors and rules", "settings-2", admin.sensors] } },
 };
 
 const root = document.getElementById("app");
 const live = document.documentElement.dataset.mode === "live";
 const app = {
   source: null, route: { role: null, page: null }, school: null, saveSchoolData: null,
-  ui: { seat: null, sessionId: null, studentId: null, confirmEnd: false, threshold: null, toast: null, meId: "alexander" },
+  ui: { seat: null, sessionId: null, studentId: null, confirmEnd: false, threshold: null, toast: null, meId: "alexander", card: true, seat: false },
   get simulated() { return app.source.state.source === "simulated"; },
   live: () => liveSession(app.source.state),
   me: () => app.source.state.students[app.ui.meId] ?? Object.values(app.source.state.students)[0] ?? null,
@@ -70,11 +71,26 @@ function readRoute() {
   document.title = known ? `${ROLES[known].pages[app.route.page][0]} | SeaTrack` : "SeaTrack: attendance that needs two signals";
 }
 
+/** The whole idea, small enough to try before choosing a view. */
+function tryTheRule() {
+  const { card, seat } = app.ui;
+  const flip = (key) => () => { app.ui[key] = !app.ui[key]; draw(); };
+  const result = card && seat ? ["present", "Present", "Both signals agree."]
+    : card || seat ? ["review", "The teacher decides", card ? "A card was tapped, but the seat is empty." : "Someone sat down, but no card was tapped."]
+      : ["absent", "Absent", "Once class ends, if the sensor was working."];
+  return html`<section class="rule" aria-label="Try the rule">
+    <button class="signal-tile" aria-pressed=${card} @click=${flip("card")}>${icon("credit-card")}<span><strong>Card</strong>${card ? "Tapped" : "Not tapped"}</span></button>
+    <button class="signal-tile" aria-pressed=${seat} @click=${flip("seat")}>${icon("armchair")}<span><strong>Seat</strong>${seat ? "Weight detected" : "Empty"}</span></button>
+    <p class="answer" data-status=${result[0]} aria-live="polite"><strong>${result[1]}</strong><span>${result[2]}</span></p>
+  </section>`;
+}
+
 function welcome() {
   return html`<main class="welcome" id="main">
     <p class="wordmark">SEATRACK</p>
     <h1>Attendance that checks the card and the seat.</h1>
-    <p class="lede">SeaTrack marks a student present only when their RFID card is tapped and there is weight in their own seat. If only one of those happens, the teacher decides.</p>
+    <p class="lede">SeaTrack marks a student present only when their RFID card is tapped and there is weight in their own seat. Switch either one to see what happens.</p>
+    ${tryTheRule()}
     <nav aria-label="Choose a view" class="doors">
       <a href="#/teacher/live"><strong>Teacher</strong><span>Watch the room fill up and settle the odd ones</span></a>
       <a href="#/student/today"><strong>Student</strong><span>Check in, and see if you were counted</span></a>
@@ -117,11 +133,13 @@ function shell() {
       ${status()}
       <nav class="roles" aria-label="View as">${Object.entries(ROLES).map(([key, r]) => html`<a href="#/${key}/${r.home}" aria-current=${key === role ? "true" : nothing}>${r.label}</a>`)}</nav>
     </header>
-    <nav class="pages" aria-label="${ROLES[role].label} pages">${Object.entries(pages).map(([key, [label, symbol]]) => html`<a href="#/${role}/${key}" aria-current=${key === page ? "page" : nothing}>${icon(symbol)}<span>${label}</span></a>`)}</nav>
+    <nav class="pages" aria-label="${ROLES[role].label} pages">${Object.entries(pages).map(([key, [label, symbol]]) => html`${key === "classes" ? html`<p class="group">Portal</p>` : nothing}<a href="#/${role}/${key}" aria-current=${key === page ? "page" : nothing}>${icon(symbol)}<span>${label}</span></a>`)}</nav>
     <main id="main" tabindex="-1">
       ${app.source.state.notSaving ? html`<p class="note" data-tone="bad" role="alert"><strong>Attendance is not being saved.</strong> SeaTrack cannot write to its file. Free some disk space or check the folder, and take attendance on paper until this message goes away.</p>` : nothing}
       ${!app.source.connected ? html`<p class="note" data-tone="warn">SeaTrack's server stopped answering. What you see is from ${exactTime(app.source.state.now)} and may be out of date.</p>`
-        : live && !app.source.state.link && role !== "student" ? html`<p class="note" data-tone="warn">The Arduino is not connected, so seats and cards cannot be read. You can still mark attendance by hand.</p>` : nothing}
+        : !app.source.state.link && role !== "student" ? html`<p class="note" data-tone="warn">${live
+          ? "The Arduino is not connected, so seats and cards cannot be read. You can still mark attendance by hand."
+          : html`The simulated Arduino is unplugged, so attendance is on hold and nobody is marked as leaving. <a href="#/admin/health">Plug it back in</a>`}</p>` : nothing}
       ${pages[page][2](app)}
     </main>
     ${simBar()}`;
