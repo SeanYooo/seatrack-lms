@@ -104,4 +104,12 @@ Removed on purpose: the seats filled at random, the made-up statistics, the "enc
 
 Original capstone by Kurt Alvin G. Encarnacion (project leader), Sean Michael S. Caguiwa (code), Jhorge Avan S. Germino, Althea Cassandra I. Delara and Calixe Joe Balbastro, advised by Ceejay P. Isaac.
 
-Bundled: lit-html (BSD-3-Clause), Lucide icons (ISC), and the Syne and DM Sans fonts (OFL). Licences are in `vendor/` and `fonts/`. No licence has been chosen for SeaTrack itself, so please ask before reusing the code.
+Bundled: lit-html (BSD-3-Clause), Lucide icons (ISC), and the Syne and DM Sans fonts (OFL). Licences are in `vendor/` and `fonts/`.
+
+## Licence
+
+This rebuild is under the MIT Licence, see [LICENSE](LICENSE). It covers everything here except three things: [`legacy/`](legacy), `vendor/` and `fonts/`.
+
+`vendor/` and `fonts/` are third-party, and keep the licences named above.
+
+[`legacy/`](legacy) is the capstone software this was rebuilt from. I wrote its code, but it was produced as our team's capstone, so relicensing it isn't mine to do alone. Those files are kept for reference. Please ask the team before reusing them.
